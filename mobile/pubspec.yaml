@@ -1,0 +1,33 @@
+name: presensi_petugas
+description: "Aplikasi petugas untuk scan kedatangan dan konsumsi tamu undangan."
+publish_to: 'none'
+version: 1.2.0+3
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  audioplayers: ^6.8.1
+  connectivity_plus: ^7.3.2
+  crypto: ^3.0.8
+  flutter:
+    sdk: flutter
+  flutter_secure_storage: ^11.2.0
+  http: ^1.7.0
+  material_ui: ^1.1.0
+  mobile_scanner: ^7.5.1
+  path: ^1.9.1
+  sqflite: ^2.4.7
+  uuid: ^4.7.0
+  wakelock_plus: ^1.8.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  sqflite_common_ffi: ^2.4.8
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/sounds/
