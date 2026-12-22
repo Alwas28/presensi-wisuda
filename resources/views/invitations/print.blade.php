@@ -29,6 +29,17 @@
 
 <div class="mx-auto grid max-w-[190mm] grid-cols-2 gap-[6mm] p-[6mm] print:p-0">
     @forelse ($invitations as $invitation)
+        @if (str_contains(mb_strtolower((string) $invitation->guest->category?->name), 'vip'))
+            {{-- VIP invitations already carry the event details, so the card only names the guest. --}}
+            <div class="ticket flex items-center gap-3 rounded-lg border border-slate-300 bg-white p-3">
+                <div class="w-[38mm] shrink-0">{!! $qr->svg($invitation->publicUrl(), 200) !!}</div>
+                <div class="min-w-0 flex-1 text-center">
+                    <p class="text-base font-semibold leading-tight break-words text-slate-900">{{ $invitation->guest->name }}</p>
+                    <p class="mt-1 text-xs font-medium text-slate-500">{{ $invitation->guest->category->name }}</p>
+                </div>
+            </div>
+            @continue
+        @endif
         <div class="ticket flex gap-3 rounded-lg border border-slate-300 bg-white p-3">
             <div class="w-[38mm] shrink-0">
                 {!! $qr->svg($invitation->publicUrl(), 200) !!}

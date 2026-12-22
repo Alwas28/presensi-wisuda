@@ -150,6 +150,27 @@ class PagesAndAccessTest extends TestCase
         $this->get(route('labels.index'))->assertForbidden();
     }
 
+    public function test_vip_card_shows_only_qr_name_and_category(): void
+    {
+        $vip = $this->event->categories()->firstOrCreate(['name' => 'Undangan VIP']);
+        $governor = app(GuestService::class)->save($this->event, null, ['name' => 'Gubernur Sulawesi Tenggara', 'guest_category_id' => $vip->id], [], []);
+        $this->event->update(['venue' => 'Hotel Azizah']);
+
+        $this->get(route('events.invitations.print', ['event' => $this->event, 'ids' => $governor->invitation->id]))
+            ->assertOk()
+            ->assertSee('Gubernur Sulawesi Tenggara')
+            ->assertSee('Undangan VIP')
+            ->assertSee('<svg', false)
+            ->assertDontSee('Hotel Azizah')
+            ->assertDontSee($governor->invitation->code)
+            ->assertDontSee('Tunjukkan QR ini');
+
+        $this->get(route('events.invitations.print', ['event' => $this->event, 'ids' => $this->event->invitations()->first()->id]))
+            ->assertOk()
+            ->assertSee('Hotel Azizah')
+            ->assertSee('Tunjukkan QR ini');
+    }
+
     public function test_downloads_work(): void
     {
         $invitation = $this->event->invitations()->first();
