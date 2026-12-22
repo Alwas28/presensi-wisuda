@@ -17,6 +17,24 @@ use Illuminate\View\View;
 
 class InvitationController extends Controller
 {
+    /**
+     * Sticker sheet layouts in millimetres. "stiker" is the 2 × 5 label sheet used for graduation invitations.
+     *
+     * @var array<string, array<string, string|float>>
+     */
+    private const array StickerSheets = [
+        'stiker' => [
+            'name' => 'Lembar stiker 2 × 5 (15,4 × 20 cm)',
+            'kertas_lebar' => 154, 'kertas_tinggi' => 200, 'kolom' => 2, 'baris' => 5,
+            'lebar' => 75, 'tinggi' => 38, 'margin_kiri' => 1.5, 'margin_atas' => 2.5, 'jarak_kolom' => 1.5, 'jarak_baris' => 1.5,
+        ],
+        'a4' => [
+            'name' => 'Kertas A4 biasa (dipotong manual)',
+            'kertas_lebar' => 210, 'kertas_tinggi' => 297, 'kolom' => 2, 'baris' => 7,
+            'lebar' => 76, 'tinggi' => 36, 'margin_kiri' => 27.5, 'margin_atas' => 13.5, 'jarak_kolom' => 3, 'jarak_baris' => 3,
+        ],
+    ];
+
     public function __construct(private QrCodeRenderer $qr) {}
 
     public function qr(Event $event, Invitation $invitation, string $format): Response
@@ -88,10 +106,26 @@ class InvitationController extends Controller
         Gate::authorize('manage-event', $event);
 
         $validated = $request->validate([
-            'lebar' => ['nullable', 'numeric', 'between:50,150'],
-            'tinggi' => ['nullable', 'numeric', 'between:25,100'],
+            'kertas' => ['nullable', 'in:'.implode(',', array_keys(self::StickerSheets))],
+            'kertas_lebar' => ['nullable', 'numeric', 'between:50,330'],
+            'kertas_tinggi' => ['nullable', 'numeric', 'between:50,330'],
+            'kolom' => ['nullable', 'integer', 'between:1,6'],
+            'baris' => ['nullable', 'integer', 'between:1,20'],
+            'lebar' => ['nullable', 'numeric', 'between:30,150'],
+            'tinggi' => ['nullable', 'numeric', 'between:15,100'],
+            'margin_kiri' => ['nullable', 'numeric', 'between:0,60'],
+            'margin_atas' => ['nullable', 'numeric', 'between:0,60'],
+            'jarak_kolom' => ['nullable', 'numeric', 'between:0,30'],
+            'jarak_baris' => ['nullable', 'numeric', 'between:0,30'],
             'garis' => ['nullable', 'boolean'],
         ]);
+
+        $sheet = $validated['kertas'] ?? 'stiker';
+        $layout = [];
+
+        foreach (self::StickerSheets[$sheet] as $key => $default) {
+            $layout[$key] = $key === 'name' ? $default : (float) ($validated[$key] ?? $default);
+        }
 
         $invitations = Invitation::query()
             ->where('event_id', $event->id)
@@ -113,8 +147,11 @@ class InvitationController extends Controller
             'event' => $event,
             'labels' => $invitations,
             'qr' => $this->qr,
-            'width' => (float) ($validated['lebar'] ?? 76),
-            'height' => (float) ($validated['tinggi'] ?? 36),
+            'sheet' => $sheet,
+            'sheets' => self::StickerSheets,
+            'layout' => $layout,
+            'width' => $layout['lebar'],
+            'height' => $layout['tinggi'],
             'showCutLines' => (bool) ($validated['garis'] ?? true),
             'hostIsLocal' => $this->isLocalHost($request->getHost()),
         ]);

@@ -116,13 +116,15 @@ class PagesAndAccessTest extends TestCase
             ->assertSee('Teknik Informatika')
             ->assertSee("Orang Tua/Wali\nWisudawan/Wisudawati", false)
             ->assertDontSee($budi->invitation->code)
-            ->assertSee('width: 76mm; height: 36mm;', false)
+            ->assertSee('width: 75mm; height: 38mm;', false)
+            ->assertSee('size: 154mm 200mm', false)
             ->assertDontSee('Andi');
 
-        $this->get(route('events.invitations.labels', ['event' => $this->event, 'lebar' => 80, 'tinggi' => 40]))
+        $this->get(route('events.invitations.labels', ['event' => $this->event, 'kertas' => 'a4', 'lebar' => 80, 'tinggi' => 40]))
             ->assertOk()
             ->assertSee('Andi')
-            ->assertSee('width: 80mm; height: 40mm;', false);
+            ->assertSee('width: 80mm; height: 40mm;', false)
+            ->assertSee('size: 210mm 297mm', false);
     }
 
     public function test_sticker_menu_lists_only_manageable_events(): void
