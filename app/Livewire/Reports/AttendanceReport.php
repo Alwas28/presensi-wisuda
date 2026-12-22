@@ -11,6 +11,7 @@ use App\Models\InvitationAttendee;
 use App\Models\ScanLog;
 use App\Models\ServiceClaim;
 use App\Services\EventStatistics;
+use App\Services\ScanReverter;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -36,6 +37,10 @@ class AttendanceReport extends Component
     #[Url(except: '')]
     public string $result = '';
 
+    public ?int $revertingId = null;
+
+    public string $revertReason = '';
+
     public function mount(Event $event): void
     {
         Gate::authorize('manage-event', $event);
@@ -48,9 +53,45 @@ class AttendanceReport extends Component
         Gate::authorize('manage-event', $this->event);
     }
 
-    public function updated(): void
+    public function updated(string $property): void
     {
-        $this->resetPage();
+        if (in_array($property, ['view', 'category', 'search', 'result'], true)) {
+            $this->resetPage();
+        }
+    }
+
+    public function startRevert(int $logId): void
+    {
+        $this->revertingId = $this->findRevertable($logId)?->id;
+        $this->revertReason = '';
+        $this->resetErrorBag();
+    }
+
+    public function revert(ScanReverter $reverter): void
+    {
+        $this->validate(['revertReason' => ['required', 'string', 'min:5', 'max:255']], [], ['revertReason' => 'alasan']);
+
+        $log = $this->findRevertable((int) $this->revertingId);
+
+        if ($log === null) {
+            $this->revertingId = null;
+            $this->dispatch('notify', message: 'Scan ini sudah dibatalkan atau tidak dapat dibatalkan.', type: 'error');
+
+            return;
+        }
+
+        $reverter->revert($log, auth()->user(), $this->revertReason);
+
+        $this->revertingId = null;
+        $this->revertReason = '';
+        $this->dispatch('notify', message: 'Scan dibatalkan. Kehadiran dan konsumsi sudah dihitung ulang.');
+    }
+
+    private function findRevertable(int $logId): ?ScanLog
+    {
+        $log = ScanLog::query()->where('event_id', $this->event->id)->find($logId);
+
+        return $log?->canBeReverted() ? $log : null;
     }
 
     /**
@@ -90,7 +131,7 @@ class AttendanceReport extends Component
             'scans' => ScanLog::query()
                 ->where('event_id', $this->event->id)
                 ->when($this->result !== '', fn (Builder $query) => $this->result === 'failed' ? $query->where('result', '!=', ScanResult::Valid) : $query->where('result', $this->result))
-                ->with(['invitation.guest', 'gate', 'user'])
+                ->with(['invitation.guest', 'gate', 'user', 'revertedBy'])
                 ->latest('id')
                 ->paginate(30),
             default => null,
@@ -103,6 +144,7 @@ class AttendanceReport extends Component
             'byOfficer' => $statistics->byOfficer($this->event),
             'categories' => $this->event->categories()->get(),
             'results' => ScanResult::cases(),
+            'reverting' => $this->revertingId ? ScanLog::query()->with(['invitation.guest', 'user'])->find($this->revertingId) : null,
             'firstGates' => $this->view === 'present' ? $this->firstGateMap($rows?->getCollection()->pluck('id')->all() ?? []) : [],
         ])->title('Laporan · '.$this->event->name);
     }

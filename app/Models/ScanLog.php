@@ -13,6 +13,7 @@ use Illuminate\Support\Carbon;
 #[Fillable([
     'event_id', 'event_gate_id', 'user_id', 'scan_device_id', 'invitation_id', 'direction', 'task', 'result', 'message',
     'attendee_count', 'idempotency_key', 'response_payload', 'client_scanned_at',
+    'reverted_at', 'reverted_by', 'revert_reason',
 ])]
 class ScanLog extends Model
 {
@@ -27,6 +28,7 @@ class ScanLog extends Model
             'task' => ScanTask::class,
             'response_payload' => 'array',
             'client_scanned_at' => 'datetime',
+            'reverted_at' => 'datetime',
         ];
     }
 
@@ -53,6 +55,22 @@ class ScanLog extends Model
     /**
      * @return BelongsTo<Event, $this>
      */
+    /**
+     * A successful scan that still counts can be undone by an admin.
+     */
+    public function canBeReverted(): bool
+    {
+        return $this->result === ScanResult::Valid && $this->reverted_at === null && $this->invitation_id !== null;
+    }
+
+    /**
+     * @return BelongsTo<User, $this>
+     */
+    public function revertedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'reverted_by');
+    }
+
     public function event(): BelongsTo
     {
         return $this->belongsTo(Event::class);

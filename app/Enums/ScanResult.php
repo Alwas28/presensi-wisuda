@@ -16,6 +16,7 @@ enum ScanResult: string
     case Revoked = 'revoked';
     case QuotaExceeded = 'quota_exceeded';
     case Duplicate = 'duplicate';
+    case Reverted = 'reverted';
 
     public function label(): string
     {
@@ -32,6 +33,7 @@ enum ScanResult: string
             self::Revoked => 'Undangan dicabut',
             self::QuotaExceeded => 'Melebihi kuota',
             self::Duplicate => 'Scan ganda',
+            self::Reverted => 'Dibatalkan admin',
         };
     }
 

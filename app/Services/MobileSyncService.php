@@ -4,7 +4,6 @@ namespace App\Services;
 
 use App\Enums\InvitationStatus;
 use App\Enums\MovementDirection;
-use App\Enums\PresenceStatus;
 use App\Enums\ScanResult;
 use App\Enums\ScanTask;
 use App\Models\Event;
@@ -29,6 +28,8 @@ use Illuminate\Support\Facades\DB;
 class MobileSyncService
 {
     private const ClockToleranceSeconds = 30;
+
+    public function __construct(private AttendanceRebuilder $rebuilder) {}
 
     /**
      * @param  array<int, array{id: string, action: string, invitation_id?: int|null, token_hash?: string|null, attendee_ids?: array<int, int>, scanned_at: string}>  $scans
@@ -140,7 +141,7 @@ class MobileSyncService
                 'occurred_at' => $scannedAt,
             ]);
 
-            $this->rebuildPresence($attendee);
+            $this->rebuilder->rebuildPresence($attendee);
 
             if ($movement->refresh()->is_duplicate) {
                 $duplicates[] = $attendee->name;
@@ -148,36 +149,6 @@ class MobileSyncService
         }
 
         return $duplicates;
-    }
-
-    /**
-     * Replay all movements by time so the result does not depend on which phone synced first.
-     */
-    private function rebuildPresence(InvitationAttendee $attendee): void
-    {
-        $status = PresenceStatus::NotArrived;
-        $firstCheckIn = null;
-        $lastMovement = null;
-
-        foreach ($attendee->movements()->orderBy('occurred_at')->orderBy('id')->get() as $movement) {
-            $isDuplicate = $movement->direction === MovementDirection::In
-                ? $status === PresenceStatus::Inside
-                : $status !== PresenceStatus::Inside;
-
-            if (! $isDuplicate) {
-                $status = $movement->direction === MovementDirection::In ? PresenceStatus::Inside : PresenceStatus::Outside;
-                $firstCheckIn ??= $movement->occurred_at;
-                $lastMovement = $movement->occurred_at;
-            }
-
-            $movement->update(['is_duplicate' => $isDuplicate]);
-        }
-
-        $attendee->update([
-            'presence_status' => $status,
-            'first_checked_in_at' => $firstCheckIn,
-            'last_movement_at' => $lastMovement,
-        ]);
     }
 
     /**
@@ -197,32 +168,11 @@ class MobileSyncService
             ]);
         }
 
-        $claims = $event->serviceClaims()
-            ->where('invitation_id', $invitation->id)
-            ->where('service', ScanTask::Consumption)
-            ->orderBy('claimed_at')
-            ->orderBy('id')
-            ->get();
-
-        $takenAt = [];
-        $duplicateAttendeeIds = [];
-
-        foreach ($claims as $claim) {
-            $isDuplicate = isset($takenAt[$claim->invitation_attendee_id])
-                || count($takenAt) >= $event->max_attendees_per_invitation;
-
-            if (! $isDuplicate) {
-                $takenAt[$claim->invitation_attendee_id] = $claim->claimed_at;
-            } elseif ($claim->scan_log_id === $log->id) {
-                $duplicateAttendeeIds[] = $claim->invitation_attendee_id;
-            }
-
-            $claim->update(['is_duplicate' => $isDuplicate]);
-        }
-
-        foreach ($invitation->attendees()->get() as $attendee) {
-            $attendee->update(['consumption_taken_at' => $takenAt[$attendee->id] ?? null]);
-        }
+        $duplicateAttendeeIds = $this->rebuilder->rebuildConsumption($event, $invitation)
+            ->where('scan_log_id', $log->id)
+            ->where('is_duplicate', true)
+            ->pluck('invitation_attendee_id')
+            ->all();
 
         return $attendees->whereIn('id', $duplicateAttendeeIds)->pluck('name')->values()->all();
     }

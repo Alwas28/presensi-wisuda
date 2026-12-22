@@ -5,8 +5,10 @@ namespace Tests\Feature;
 use App\Enums\EventMemberRole;
 use App\Enums\EventStatus;
 use App\Enums\PresenceStatus;
+use App\Enums\ScanResult;
 use App\Livewire\Events\EventSettings;
 use App\Livewire\Guests\GuestIndex;
+use App\Livewire\Reports\AttendanceReport;
 use App\Models\AttendanceMovement;
 use App\Models\Event;
 use App\Models\Guest;
@@ -343,6 +345,107 @@ class MobileSyncTest extends TestCase
         $this->get(route('events.reports', ['event' => $this->event, 'view' => 'consumption']))
             ->assertOk()->assertSee('Siti')->assertSee('Ganda / melebihi jatah');
         $this->get(route('events.reports.export', $this->event))->assertOk();
+    }
+
+    private function revertAsAdmin(ScanLog $log, string $reason = 'Salah pilih tamu'): void
+    {
+        $this->actingAs(User::factory()->admin()->create(), 'web');
+        Livewire::test(AttendanceReport::class, ['event' => $this->event])
+            ->set('view', 'scans')
+            ->assertSee('Batalkan')
+            ->call('startRevert', $log->id)
+            ->assertSee('Batalkan scan?')
+            ->set('revertReason', $reason)
+            ->call('revert')
+            ->assertHasNoErrors()
+            ->assertSet('revertingId', null)
+            ->assertSee('Dibatalkan admin');
+        $this->app['auth']->guard('web')->logout();
+    }
+
+    public function test_admin_reverts_a_synced_arrival_and_phones_receive_the_change(): void
+    {
+        $invitation = $this->invitation();
+        $token = $this->login();
+        $scan = $this->scan($invitation, 'in', now()->subMinutes(10));
+        $this->sync($token, [$scan])->assertJsonPath('results.0.status', 'accepted');
+        $this->travel(5)->minutes();
+        $downloadedAt = now()->toIso8601String();
+        $this->travel(1)->minutes();
+
+        $this->revertAsAdmin(ScanLog::query()->where('idempotency_key', $scan['id'])->firstOrFail());
+
+        $log = ScanLog::query()->where('idempotency_key', $scan['id'])->firstOrFail();
+        $this->assertSame(ScanResult::Reverted, $log->result);
+        $this->assertSame('Salah pilih tamu', $log->revert_reason);
+        $this->assertSame(0, AttendanceMovement::query()->count());
+        $this->assertSame([PresenceStatus::NotArrived], $invitation->attendees()->get()->pluck('presence_status')->unique()->values()->all());
+        $this->assertNull($invitation->attendees()->value('first_checked_in_at'));
+        $this->assertDatabaseHas('audit_logs', ['action' => 'scan.reverted']);
+
+        $this->api($token, 'GET', 'mobile.events.guests', ['since' => $downloadedAt])
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $invitation->id)
+            ->assertJsonPath('data.0.attendees.0.presence', 'not_arrived');
+
+        // A phone that resends the same scan must not bring the attendance back.
+        $this->sync($token, [$scan])->assertOk();
+        $this->assertSame(0, AttendanceMovement::query()->count());
+
+        // The guest can be scanned again, and the scan cannot be undone twice.
+        $this->sync($token, [$this->scan($invitation, 'in', now())])->assertJsonPath('results.0.status', 'accepted');
+        $this->assertFalse($log->canBeReverted());
+    }
+
+    public function test_reverting_an_arrival_also_corrects_later_exit_and_reentry(): void
+    {
+        $invitation = $this->invitation(['Budi']);
+        $token = $this->login();
+        $first = $this->scan($invitation, 'in', now()->subHours(2));
+        $this->sync($token, [$first, $this->scan($invitation, 'out', now()->subHour())]);
+
+        $this->revertAsAdmin(ScanLog::query()->where('idempotency_key', $first['id'])->firstOrFail());
+
+        $attendee = $invitation->attendees()->first();
+        $this->assertSame(PresenceStatus::NotArrived, $attendee->presence_status);
+        $this->assertTrue(AttendanceMovement::query()->sole()->is_duplicate);
+    }
+
+    public function test_reverting_consumption_gives_the_package_back(): void
+    {
+        $invitation = $this->invitation(['Budi', 'Siti', 'Andi']);
+        [$budi, $siti, $andi] = $invitation->attendees()->pluck('id')->all();
+        $token = $this->login();
+        $wrong = $this->scan($invitation, 'consumption', now()->subMinutes(5), [$budi, $siti]);
+        $this->sync($token, [$wrong])->assertJsonPath('results.0.status', 'accepted');
+        $this->sync($token, [$this->scan($invitation, 'consumption', now(), [$andi])])->assertJsonPath('results.0.status', 'duplicate');
+
+        $this->revertAsAdmin(ScanLog::query()->where('idempotency_key', $wrong['id'])->firstOrFail());
+
+        $this->assertSame([$andi], $invitation->attendees()->whereNotNull('consumption_taken_at')->pluck('id')->all());
+        $this->assertSame(1, ServiceClaim::query()->where('is_duplicate', false)->count());
+    }
+
+    public function test_revert_needs_a_reason_and_only_successful_scans_can_be_reverted(): void
+    {
+        $invitation = $this->invitation(['Budi']);
+        $token = $this->login();
+        $this->sync($token, [$this->scan($invitation, 'in', now()->subMinute()), $this->scan($invitation, 'in', now())]);
+        [$valid, $duplicate] = ScanLog::query()->orderBy('id')->get()->all();
+
+        $this->actingAs(User::factory()->admin()->create(), 'web');
+        Livewire::test(AttendanceReport::class, ['event' => $this->event])
+            ->call('startRevert', $duplicate->id)
+            ->assertSet('revertingId', null)
+            ->call('startRevert', $valid->id)
+            ->set('revertReason', '')
+            ->call('revert')
+            ->assertHasErrors('revertReason');
+
+        $this->assertSame(ScanResult::Valid, $valid->fresh()->result);
+
+        $this->actingAs($this->officer, 'web');
+        $this->get(route('events.reports', $this->event))->assertForbidden();
     }
 
     public function test_guest_form_limits_people_per_invitation(): void

@@ -120,21 +120,31 @@
             </table>
         @elseif ($view === 'scans')
             <table class="table">
-                <thead><tr><th>Waktu</th><th>Hasil</th><th>Keterangan</th><th>Undangan</th><th>Mode</th><th>Orang</th><th>Gate</th><th>Petugas</th></tr></thead>
+                <thead><tr><th>Waktu</th><th>Hasil</th><th>Keterangan</th><th>Undangan</th><th>Mode</th><th>Orang</th><th>Gate</th><th>Petugas</th><th></th></tr></thead>
                 <tbody>
                 @forelse ($rows as $log)
                     <tr wire:key="log-{{ $log->id }}">
                         <td class="whitespace-nowrap">{{ $log->happenedAt()->format('d/m H:i:s') }}</td>
-                        <td><span class="badge {{ $log->result->isSuccess() ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800' }}">{{ $log->result->label() }}</span></td>
-                        <td class="max-w-xs text-xs">{{ $log->message }}</td>
+                        <td><span class="badge {{ $log->result->isSuccess() ? 'bg-emerald-100 text-emerald-800' : ($log->reverted_at ? 'bg-slate-200 text-slate-700' : 'bg-rose-100 text-rose-800') }}">{{ $log->result->label() }}</span></td>
+                        <td class="max-w-xs text-xs">
+                            {{ $log->message }}
+                            @if ($log->reverted_at)
+                                <span class="mt-1 block text-slate-500">Dibatalkan {{ $log->revertedBy?->name }} pukul {{ $log->reverted_at->format('d/m H:i') }}: {{ $log->revert_reason }}</span>
+                            @endif
+                        </td>
                         <td>{{ $log->invitation?->guest?->name ?? '—' }}</td>
                         <td>{{ $log->modeLabel() }}</td>
                         <td>{{ $log->attendee_count }}</td>
                         <td>{{ $log->gate?->name ?? '—' }}</td>
                         <td>{{ $log->user?->name }}</td>
+                        <td class="text-right">
+                            @if ($log->canBeReverted())
+                                <button type="button" wire:click="startRevert({{ $log->id }})" class="btn btn-ghost btn-sm text-rose-700">Batalkan</button>
+                            @endif
+                        </td>
                     </tr>
                 @empty
-                    <tr><td colspan="8" class="py-8 text-center text-slate-400">Tidak ada data.</td></tr>
+                    <tr><td colspan="9" class="py-8 text-center text-slate-400">Tidak ada data.</td></tr>
                 @endforelse
                 </tbody>
             </table>
@@ -173,5 +183,30 @@
 
     @if ($rows)
         <div class="mt-4">{{ $rows->links() }}</div>
+    @endif
+
+    @if ($reverting)
+        <div class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4 sm:p-10" wire:keydown.escape.window="$set('revertingId', null)">
+            <form wire:submit="revert" class="card w-full max-w-lg p-6">
+                <h2 class="text-lg font-semibold text-slate-900">Batalkan scan?</h2>
+                <dl class="mt-4 grid grid-cols-3 gap-x-3 gap-y-1 rounded-lg bg-slate-50 p-4 text-sm">
+                    <dt class="text-slate-500">Undangan</dt><dd class="col-span-2 font-medium">{{ $reverting->invitation?->guest?->name }}</dd>
+                    <dt class="text-slate-500">Scan</dt><dd class="col-span-2">{{ $reverting->modeLabel() }} · {{ $reverting->attendee_count }} orang</dd>
+                    <dt class="text-slate-500">Waktu</dt><dd class="col-span-2">{{ $reverting->happenedAt()->format('d/m H:i:s') }}</dd>
+                    <dt class="text-slate-500">Petugas</dt><dd class="col-span-2">{{ $reverting->user?->name }}</dd>
+                </dl>
+                <p class="mt-4 text-sm text-slate-600">
+                    {{ $reverting->task->value === 'consumption' ? 'Paket konsumsi dari scan ini dikembalikan, sehingga tamu dapat mengambil lagi.' : 'Kehadiran dari scan ini dihapus, sehingga tamu dapat dipindai ulang.' }}
+                    Riwayat scan tetap disimpan dengan tanda "Dibatalkan admin". HP petugas menerima perubahan ini saat sinkronisasi berikutnya.
+                </p>
+                <label class="label mt-4">Alasan pembatalan</label>
+                <input wire:model="revertReason" class="input" placeholder="Mis. salah pilih tamu" autofocus>
+                @error('revertReason') <p class="error">{{ $message }}</p> @enderror
+                <div class="mt-6 flex justify-end gap-2">
+                    <button type="button" wire:click="$set('revertingId', null)" class="btn btn-secondary">Tidak</button>
+                    <button type="submit" class="btn btn-danger">Batalkan scan</button>
+                </div>
+            </form>
+        </div>
     @endif
 </div>
